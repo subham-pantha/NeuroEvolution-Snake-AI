@@ -1,6 +1,6 @@
 
 class SnakeNet_GPU:
-    def __init__(self, input_size=11, hidden_size=10, output_size=3, pop_size=5000, mut_rate=0.05, mut_strength=0.3):
+    def __init__(self, input_size=11, hidden_size=10, output_size=3, pop_size=30000, mut_rate=0.08, mut_strength=0.5):
         self.input_size = input_size
         self.hidden_size = hidden_size
         self.output_size = output_size
@@ -10,7 +10,7 @@ class SnakeNet_GPU:
         self.total_size = (input_size * hidden_size) + hidden_size + (hidden_size * output_size) + output_size
 
     def random_dna(self):
-       
+        # We create DNA on CPU initially, or move to GPU immediately
         w1 = cp.random.randn(self.input_size, self.hidden_size) * cp.sqrt(2.0 / self.input_size)
         b1 = cp.zeros(self.hidden_size)
         w2 = cp.random.randn(self.hidden_size, self.output_size) * cp.sqrt(2.0 / self.hidden_size)
@@ -20,8 +20,8 @@ class SnakeNet_GPU:
     def forward_all(self, all_inputs, population_dna):
         """ This is the heart of the 4060 computation """
         # Ensure inputs are on GPU
-        if isinstance(all_inputs, np.ndarray):
-            all_inputs = cp.array(all_inputs)
+        #if isinstance(all_inputs, np.ndarray):
+        #all_inputs = cp.array(all_inputs)
 
         # 1. UNPACK LAYER 1
         w1_end = self.input_size * self.hidden_size
@@ -39,7 +39,7 @@ class SnakeNet_GPU:
         hidden = cp.maximum(0, cp.matmul(X, W1) + B1) # ReLU on GPU
         output = cp.matmul(hidden, W2) + B2
     
-        
+        # Get actions and bring back to CPU for the environment loop
         return cp.argmax(output, axis=2).flatten() # stays on GPU
 
     def mutate_batch(self, dna_batch):
@@ -53,11 +53,12 @@ class SnakeNet_GPU:
         steps      = cp.zeros(self.pop_size, dtype=cp.float32)
         step_count = 0
         while True:
+            step_count += 1
             # Forward pass — states already on GPU, no transfer needed
             actions = self.forward_all(all_states, population)  # (N,) numpy
     
             # Environment step
-            all_states, dones = env.step_all(actions)           
+            all_states, dones = env.step_all(actions)           # dones on GPU
     
             alive = env.is_alive
             steps += alive.astype(cp.float32)
@@ -66,10 +67,10 @@ class SnakeNet_GPU:
                 break
     
         # Fitness — all on GPU
-        scr      = env.scores                          # CuPy array
+        #scr      = env.scores                          # CuPy array
         #safe_scr = cp.minimum(scr, 20)
     
-        fitness = scr
+        fitness = env.scores * 500 + env.rewards
     
         return fitness   
         
@@ -87,7 +88,7 @@ class SnakeNet_GPU:
         new_pop[:elite_limit] = sorted_pop[:elite_limit]
 
         num_to_create = self.pop_size - elite_limit
-        pool_size = int(self.pop_size * 0.2)
+        pool_size = int(self.pop_size * 0.3)
 
         idx_p1 = cp.random.randint(0, pool_size, size=num_to_create)
         idx_p2 = cp.random.randint(0, pool_size, size=num_to_create)
@@ -111,4 +112,4 @@ class SnakeNet_GPU:
         # 5. MUTATION (Batch on GPU)
         new_pop[elite_limit:] = self.mutate_batch(new_pop[elite_limit:])
         
-        return new_pop, cp.max(fitness)
+        return new_pop, cp.max(env.scores)
