@@ -4,7 +4,7 @@ import numpy as np
 BLOCK_SIZE = 20
 
 class SnakeGameAI_GPU:
-    def __init__(self, w=640, h=480, pop_size=5000):
+    def __init__(self, w=640, h=480, pop_size=10000):
         self.w        = w
         self.h        = h
         self.pop_size = pop_size
@@ -53,7 +53,7 @@ class SnakeGameAI_GPU:
             new_rows = cp.random.randint(0, R, size=N, dtype=cp.int32)
             new_cols = cp.random.randint(0, C, size=N, dtype=cp.int32)
             
-            
+            # cp.where acts like an "if-else" for the whole array
             self.food_row = cp.where(is_bad, new_rows, self.food_row)
             self.food_col = cp.where(is_bad, new_cols, self.food_col)
             
@@ -62,6 +62,7 @@ class SnakeGameAI_GPU:
 
         # ── Tracking ─────────────────────────────────────────
         self.scores          = cp.zeros(N, dtype=cp.float32)
+        self.rewards          = cp.zeros(N, dtype=cp.float32)
         self.frame_iters     = cp.zeros(N, dtype=cp.int32)
         self.is_alive        = cp.ones(N,  dtype=cp.bool_)
 
@@ -69,7 +70,10 @@ class SnakeGameAI_GPU:
 
     # ─────────────────────────────────────────────────────────
     def step_all(self, actions):
-        
+        """
+        actions : (N,) numpy array — 0=straight, 1=right, 2=left
+        Everything runs on GPU as tensor operations.
+        """
         N = self.pop_size
         actions_gpu = actions
 
@@ -95,14 +99,17 @@ class SnakeGameAI_GPU:
         wall_hit = ((new_col < 0) | (new_col >= self.cols) |
                     (new_row < 0) | (new_row >= self.rows))
 
-      
+        self.rewards -= (wall_hit & self.is_alive).astype(cp.float32) * 10
+
+        # Body hit — clamp coords first to avoid index error
         safe_col = cp.clip(new_col, 0, self.cols - 1)
         safe_row = cp.clip(new_row, 0, self.rows - 1)
         snake_idx = cp.arange(N)
         body_hit  = self.board[snake_idx, safe_row, safe_col] > 0
 
         # Starvation
-        starved = self.frame_iters > 200 * self.body_length
+        MAX_STEPS_WITHOUT_FOOD = cp.int32(self.rows * self.cols * 2)  # ~1536
+        starved = self.frame_iters > MAX_STEPS_WITHOUT_FOOD
 
         # Combined death condition
         died = self.is_alive & (wall_hit | body_hit | starved)
@@ -132,6 +139,7 @@ class SnakeGameAI_GPU:
         ate_food = (alive &
                     (new_col == self.food_col) &
                     (new_row == self.food_row))
+        
 
         # Grow snake (board value already placed as body_length)
         # For eating: don't decrement board this step → body_length + 1
@@ -144,6 +152,11 @@ class SnakeGameAI_GPU:
             new_food_row = cp.random.randint(0, self.rows, size=N, dtype=cp.int32)
             self.food_col = cp.where(ate_food, new_food_col, self.food_col)
             self.food_row = cp.where(ate_food, new_food_row, self.food_row)
+
+        self.rewards += ate_food.astype(cp.float32) * 25
+        self.rewards -= (~ate_food & alive).astype(cp.float32) * 0.1
+            
+        self.frame_iters = cp.where(ate_food, 0, self.frame_iters)
 
         # ── 6. Build returns ──────────────────────────────────
         dones = ~self.is_alive   # (N,) bool
@@ -205,7 +218,7 @@ class SnakeGameAI_GPU:
             food_right, food_left, food_down, food_up,
         ], axis=1)
 
-        return states   
+        return states   # (N, 11) CuPy — no CPU transfer needed
 
     def any_alive(self):
         return bool(cp.any(self.is_alive))
