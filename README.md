@@ -9,6 +9,7 @@ This repository implements a GPU-accelerated Snake AI using NeuroEvolution (Gene
 - `Training.py`: training loop that evolves a population of snake agents using the best fitness.
 - `testing.py`: single-agent rendering loop (pygame) that loads pretrained DNA from `snake_path.npy`.
 - `snake_path.npy`: Trained weights
+- `tensor_board.jpeg`: Snake representaion as number in a board during training.
 
 
 ## Requirements
@@ -111,3 +112,6 @@ This launches a pygame window to visualize the learned agent with `SnakeGameAI` 
 - `env.py`: GPU game state + dynamics
 - `Training.py`: main training loop
 - `testing.py`: visualization and human-friendly gameplay
+
+## Tensor Board
+![Alt text for the image](tensor_board.jpeg)   
